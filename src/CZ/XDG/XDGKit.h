@@ -7,6 +7,7 @@
 #include <memory>
 #include <unordered_set>
 #include <unordered_map>
+#include <chrono>
 #include <memory>
 #include <vector>
 
@@ -111,8 +112,37 @@ public:
      */
     std::shared_ptr<const XDGDesktopEntry> desktopEntry(const std::string &appId) noexcept;
 
-    /// Drops the cached result of desktopEntry() for @p appId (e.g. its file was just installed).
-    void forgetDesktopEntry(const std::string &appId) noexcept { m_desktopEntries.erase(appId); }
+    /**
+     * @brief Finds the desktop entry of the app a window belongs to, from the window's app id
+     *        (Wayland app_id or X11 WM_CLASS).
+     *
+     * They usually match the entry's id, but not always: e.g. Electron and Flatpak apps (Discord's
+     * windows are "discord", its entry com.discordapp.Discord). In order:
+     * 1. The entry whose StartupWMClass is exactly @p windowAppId (checked first, like GNOME and KDE
+     *    do: an app's own entry may say so even if another entry has that id).
+     * 2. desktopEntry() of @p windowAppId.
+     * 3. The entry whose StartupWMClass matches it ignoring case.
+     *
+     * The StartupWMClass of every entry is read once (and again on a miss, at most every 30 s, for
+     * apps installed meanwhile). Results, including misses, are cached.
+     *
+     * @return The entry, or nullptr if none was found.
+     * @see desktopEntriesForWindow()
+     */
+    std::shared_ptr<const XDGDesktopEntry> desktopEntryForWindow(const std::string &windowAppId) noexcept;
+
+    /**
+     * @brief Every desktop entry a window with app id @p windowAppId may belong to, the most likely
+     *        first (see desktopEntryForWindow()).
+     *
+     * There may be several: e.g. a Flatpak's entry and a user's own entry for the same app (both
+     * declaring the WM class, or one by its id). A dock may prefer the one pinned or running.
+     */
+    const std::vector<std::shared_ptr<const XDGDesktopEntry>> &desktopEntriesForWindow(const std::string &windowAppId) noexcept;
+
+    /// Drops the cached result of desktopEntry() for @p appId (e.g. its file was just installed),
+    /// and those of desktopEntryForWindow().
+    void forgetDesktopEntry(const std::string &appId) noexcept;
 
     /**
      * @brief File types and their default applications (loaded on first use).
@@ -137,6 +167,8 @@ private:
     }
     void initHomeDir() noexcept;
     void rescanDataDirs() noexcept;
+    std::vector<std::filesystem::path> applicationDirs() const noexcept;
+    void indexWMClasses() noexcept;
     Options m_options;
     XDGIconThemeManager m_iconThemeManager;
     std::string m_user;
@@ -145,6 +177,10 @@ private:
     std::unordered_set<std::string> m_stringPool;
     std::unordered_map<std::string, std::shared_ptr<const XDGDesktopEntry>> m_desktopEntries;
     XDGMimeDatabase m_mimeDatabase { *this };
+    std::unordered_map<std::string, std::vector<std::shared_ptr<const XDGDesktopEntry>>> m_windowEntries; // desktopEntriesForWindow()
+    std::vector<std::shared_ptr<const XDGDesktopEntry>> m_wmClassIndex; // Entries with a StartupWMClass
+    std::chrono::steady_clock::time_point m_wmClassIndexTime;
+    bool m_wmClassIndexed { false };
 };
 
 #endif // XDGKIT_H

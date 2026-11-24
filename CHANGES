@@ -14,6 +14,12 @@ XDGKit (2.0.0-1)
     cache, builds the full map on its first call (ABI break).
   * XDGIconDirectory::usingCache() now tells whether that directory comes from the cache.
   * Added XDGKit::forgetDesktopEntry().
+  * Added XDGKit::desktopEntryForWindow() and desktopEntriesForWindow(): the desktop entry of a
+    window's app id, through StartupWMClass when it isn't the entry's id (e.g. Electron and Flatpak
+    apps). Added XDGDesktopEntry::startupWMClass.
+  * Added XDGDesktopEntry::SetScopeLauncher(): apps launched in their own systemd user scope
+    (app-<launcher>-<id>-<random>.scope), so they can be told running with no windows; and
+    XDGDesktopEntry::ScopeAppId(), the app id of such a unit.
   * Added XDGIconTheme::CacheMagicV2.
 
   # Bug Fixes

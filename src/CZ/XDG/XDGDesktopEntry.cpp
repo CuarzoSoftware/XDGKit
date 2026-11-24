@@ -7,6 +7,8 @@
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
+#include <random>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -102,6 +104,7 @@ std::shared_ptr<XDGDesktopEntry> XDGDesktopEntry::Load(const fs::path &file) noe
     entry->exec = Value(main->second, "Exec");
     entry->dbusActivatable = Value(main->second, "DBusActivatable") == "true";
     entry->noDisplay = Value(main->second, "NoDisplay") == "true";
+    entry->startupWMClass = Value(main->second, "StartupWMClass");
     entry->mimeTypes = SplitList(Value(main->second, "MimeType"));
 
     for (const auto &id : SplitList(Value(main->second, "Actions")))
@@ -120,14 +123,14 @@ std::shared_ptr<XDGDesktopEntry> XDGDesktopEntry::Load(const fs::path &file) noe
     return entry;
 }
 
-std::shared_ptr<const XDGDesktopEntry> XDGKit::desktopEntry(const std::string &appId) noexcept
+static std::string Lowercase(std::string str) noexcept
 {
-    if (appId.empty() || appId.find('/') != std::string::npos)
-        return {};
+    std::transform(str.begin(), str.end(), str.begin(), [](unsigned char c){ return std::tolower(c); });
+    return str;
+}
 
-    if (auto it { m_desktopEntries.find(appId) }; it != m_desktopEntries.end())
-        return it->second;
-
+std::vector<fs::path> XDGKit::applicationDirs() const noexcept
+{
     std::vector<fs::path> dirs;
 
     if (const char *dataHome { getenv("XDG_DATA_HOME") }; dataHome && dataHome[0] == '/')
@@ -138,8 +141,19 @@ std::shared_ptr<const XDGDesktopEntry> XDGKit::desktopEntry(const std::string &a
     for (const auto &dir : dataDirs())
         dirs.emplace_back(dir / "applications");
 
-    std::string lower { appId };
-    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c){ return std::tolower(c); });
+    return dirs;
+}
+
+std::shared_ptr<const XDGDesktopEntry> XDGKit::desktopEntry(const std::string &appId) noexcept
+{
+    if (appId.empty() || appId.find('/') != std::string::npos)
+        return {};
+
+    if (auto it { m_desktopEntries.find(appId) }; it != m_desktopEntries.end())
+        return it->second;
+
+    const std::vector<fs::path> dirs { applicationDirs() };
+    const std::string lower { Lowercase(appId) };
 
     std::shared_ptr<const XDGDesktopEntry> entry;
 
@@ -163,6 +177,105 @@ std::shared_ptr<const XDGDesktopEntry> XDGKit::desktopEntry(const std::string &a
 
     m_desktopEntries[appId] = entry;
     return entry;
+}
+
+void XDGKit::forgetDesktopEntry(const std::string &appId) noexcept
+{
+    m_desktopEntries.erase(appId);
+
+    // Its StartupWMClass may be new too
+    m_windowEntries.clear();
+    m_wmClassIndex.clear();
+    m_wmClassIndexed = false;
+}
+
+void XDGKit::indexWMClasses() noexcept
+{
+    m_wmClassIndex.clear();
+    m_windowEntries.clear(); // Misses included: they may match now
+    m_wmClassIndexed = true;
+    m_wmClassIndexTime = std::chrono::steady_clock::now();
+
+    // The first file with an id wins (like desktopEntry()): a user's entry (even Hidden) masks the
+    // system's
+    std::unordered_set<std::string> seen;
+
+    for (const auto &dir : applicationDirs())
+    {
+        std::error_code ec;
+
+        for (const auto &file : fs::directory_iterator(dir, ec))
+        {
+            if (file.path().extension() != ".desktop" || !seen.insert(file.path().stem().string()).second)
+                continue;
+
+            if (!file.is_regular_file(ec))
+                continue;
+
+            if (auto entry { XDGDesktopEntry::Load(file.path()) }; entry && !entry->startupWMClass.empty())
+                m_wmClassIndex.emplace_back(entry);
+        }
+    }
+}
+
+const std::vector<std::shared_ptr<const XDGDesktopEntry>> &XDGKit::desktopEntriesForWindow(const std::string &windowAppId) noexcept
+{
+    static const std::vector<std::shared_ptr<const XDGDesktopEntry>> none;
+
+    if (windowAppId.empty())
+        return none;
+
+    if (auto it { m_windowEntries.find(windowAppId) }; it != m_windowEntries.end())
+        return it->second;
+
+    // Apps installed meanwhile: indexed again on a miss (not too often)
+    static constexpr std::chrono::seconds ReindexInterval { 30 };
+
+    if (!m_wmClassIndexed)
+        indexWMClasses();
+
+    const auto lookup { [this, &windowAppId]{
+        std::vector<std::shared_ptr<const XDGDesktopEntry>> entries;
+        const auto add { [&entries](const std::shared_ptr<const XDGDesktopEntry> &entry){
+            if (entry && std::none_of(entries.begin(), entries.end(), [&entry](const auto &e){ return e->id == entry->id; }))
+                entries.emplace_back(entry);
+        } };
+
+        // 1. Entries declaring it exactly (e.g. com.discordapp.Discord's StartupWMClass=discord,
+        //    even if there's a discord.desktop): what GNOME and KDE check first too
+        for (const auto &entry : m_wmClassIndex)
+            if (entry->startupWMClass == windowAppId)
+                add(entry);
+
+        // 2. The entry with that id
+        add(desktopEntry(windowAppId));
+
+        // 3. Declaring it with another case (X11 WM classes are usually capitalized)
+        const std::string lower { Lowercase(windowAppId) };
+
+        for (const auto &entry : m_wmClassIndex)
+            if (Lowercase(entry->startupWMClass) == lower)
+                add(entry);
+
+        return entries;
+    } };
+
+    auto entries { lookup() };
+
+    if (entries.empty() && std::chrono::steady_clock::now() - m_wmClassIndexTime > ReindexInterval)
+    {
+        indexWMClasses();
+        m_desktopEntries.erase(windowAppId);
+        entries = lookup();
+    }
+
+    return m_windowEntries[windowAppId] = std::move(entries);
+}
+
+std::shared_ptr<const XDGDesktopEntry> XDGKit::desktopEntryForWindow(const std::string &windowAppId) noexcept
+{
+    const auto &entries { desktopEntriesForWindow(windowAppId) };
+    return entries.empty() ? nullptr : entries.front();
 }
 
 // Splits an Exec value into arguments (Desktop Entry spec quoting rules) and expands field codes.
@@ -274,6 +387,133 @@ static bool TakesSingleFile(const std::string &exec) noexcept
 
 static bool Spawn(const XDGDesktopEntry &entry, const std::string &exec, const std::vector<fs::path> &files) noexcept;
 
+/* ------------------------------------- systemd scopes ------------------------------------- */
+
+static std::string &ScopeLauncherRef() noexcept
+{
+    static std::string launcher;
+    return launcher;
+}
+
+void XDGDesktopEntry::SetScopeLauncher(const std::string &launcher) noexcept
+{
+    ScopeLauncherRef() = launcher;
+}
+
+const std::string &XDGDesktopEntry::ScopeLauncher() noexcept
+{
+    return ScopeLauncherRef();
+}
+
+// A systemd user manager is running and systemd-run is installed (checked on each launch: cheap)
+static bool CanLaunchInScope() noexcept
+{
+    const char *runtime { getenv("XDG_RUNTIME_DIR") };
+    struct stat st;
+
+    if (!runtime || runtime[0] != '/' || stat((std::string(runtime) + "/systemd/private").c_str(), &st) != 0)
+        return false;
+
+    const char *path { getenv("PATH") };
+    std::string_view dirs { path && path[0] ? path : "/usr/local/bin:/usr/bin:/bin" };
+
+    while (!dirs.empty())
+    {
+        const size_t colon { dirs.find(':') };
+        const std::string_view dir { dirs.substr(0, colon) };
+
+        if (!dir.empty() && access((std::string(dir) + "/systemd-run").c_str(), X_OK) == 0)
+            return true;
+
+        if (colon == std::string_view::npos)
+            break;
+
+        dirs.remove_prefix(colon + 1);
+    }
+
+    return false;
+}
+
+// A component of a unit name: anything but [A-Za-z0-9:_.] as \xNN (dashes separate the components)
+static std::string UnitEscape(std::string_view str) noexcept
+{
+    static constexpr const char *hex { "0123456789abcdef" };
+    std::string out;
+
+    for (const unsigned char c : str)
+    {
+        if (std::isalnum(c) || c == ':' || c == '_' || c == '.')
+            out += char(c);
+        else
+        {
+            out += "\\x";
+            out += hex[c >> 4];
+            out += hex[c & 0xF];
+        }
+    }
+
+    return out;
+}
+
+static std::string UnitUnescape(std::string_view str) noexcept
+{
+    std::string out;
+
+    for (size_t i = 0; i < str.size(); i++)
+    {
+        if (str[i] == '\\' && i + 3 < str.size() && str[i + 1] == 'x' &&
+            std::isxdigit((unsigned char)str[i + 2]) && std::isxdigit((unsigned char)str[i + 3]))
+        {
+            out += char(std::stoi(std::string(str.substr(i + 2, 2)), nullptr, 16));
+            i += 3;
+        }
+        else
+            out += str[i];
+    }
+
+    return out;
+}
+
+std::string XDGDesktopEntry::ScopeAppId(std::string_view unit) noexcept
+{
+    if (!unit.starts_with("app-"))
+        return {};
+
+    unit.remove_prefix(4);
+
+    if (unit.ends_with(".scope"))
+    {
+        // -<random> (required for scopes)
+        unit.remove_suffix(6);
+        const size_t dash { unit.rfind('-') };
+
+        if (dash == std::string_view::npos)
+            return {};
+
+        unit = unit.substr(0, dash);
+    }
+    else if (unit.ends_with(".service"))
+    {
+        // @<random> (optional for services)
+        unit.remove_suffix(8);
+
+        if (const size_t at { unit.find('@') }; at != std::string_view::npos)
+            unit = unit.substr(0, at);
+    }
+    else
+        return {};
+
+    // <launcher>- (optional, the id has no unescaped dashes)
+    if (const size_t dash { unit.find('-') }; dash != std::string_view::npos)
+        unit.remove_prefix(dash + 1);
+
+    // Still a dash: not following the convention
+    if (unit.empty() || unit.find('-') != std::string_view::npos)
+        return {};
+
+    return UnitUnescape(unit);
+}
+
 bool XDGDesktopEntry::launch(const std::string &exec, const std::vector<fs::path> &files) const noexcept
 {
     // One instance per file for apps that take a single one.
@@ -296,6 +536,19 @@ static bool Spawn(const XDGDesktopEntry &entry, const std::string &exec, const s
 
     if (args.empty())
         return false;
+
+    // In its own systemd scope (see SetScopeLauncher()): running as long as any of its processes is
+    if (const std::string &launcher { XDGDesktopEntry::ScopeLauncher() }; !launcher.empty() && CanLaunchInScope())
+    {
+        std::vector<std::string> scoped {
+            "systemd-run", "--user", "--scope", "--quiet", "--collect",
+            "--unit=app-" + UnitEscape(launcher) + "-" + UnitEscape(entry.id) + "-" + std::to_string(std::random_device{}()),
+            "--description=" + (entry.name.empty() ? entry.id : entry.name),
+            "--" };
+
+        scoped.insert(scoped.end(), std::make_move_iterator(args.begin()), std::make_move_iterator(args.end()));
+        args = std::move(scoped);
+    }
 
     XDGLog(CZDebug, CZLN, "Launching {}: {}", entry.id, exec);
 
