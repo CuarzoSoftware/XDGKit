@@ -13,6 +13,7 @@ namespace CZ
     class XDGDesktopEntry;
     class XDGMimeDatabase;
     class XDGTrash;
+    struct XDGGPU;
 };
 
 #endif

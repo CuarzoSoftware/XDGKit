@@ -36,6 +36,10 @@ public:
     std::vector<Action> actions;
     std::string startupWMClass;         ///< StartupWMClass: the app id (WM class) of its windows, if it isn't its id
 
+    /// PrefersNonDefaultGPU (or X-KDE-RunOnDiscreteGpu): launched on XDGGPU::NonDefault() if there's
+    /// one (e.g. games, on laptops with dedicated graphics), unless a card is given to launch().
+    bool prefersNonDefaultGPU { false };
+
     /**
      * @brief Loads a desktop entry file.
      *
@@ -51,6 +55,12 @@ public:
     bool launch() const noexcept { return launch(exec); }
 
     /**
+     * @brief Launches the application on the graphics card @p gpu (see XDGGPU), whatever it prefers
+     *        (e.g. "Open Using <card>" in a dock's menu).
+     */
+    bool launch(const XDGGPU &gpu) const noexcept { return launch(exec, {}, &gpu); }
+
+    /**
      * @brief Launches @p exec (an Exec value, e.g. an action's), detached, expanding or removing its
      *        field codes. No files or URLs are passed.
      *
@@ -64,9 +74,12 @@ public:
      * %F / %U receive every file; %f / %u a single one, so the app is launched once per file. If
      * the Exec value takes no files they're not passed.
      *
+     * @param gpu The graphics card it renders with (started with XDGGPU::environment). nullptr:
+     *            the default one, or XDGGPU::NonDefault() if it asks for it (prefersNonDefaultGPU).
+     *
      * @return true if (every) process was spawned.
      */
-    bool launch(const std::string &exec, const std::vector<std::filesystem::path> &files) const noexcept;
+    bool launch(const std::string &exec, const std::vector<std::filesystem::path> &files, const XDGGPU *gpu = nullptr) const noexcept;
 
     /// Opens @p files with the application (its Exec key). See launch().
     bool open(const std::vector<std::filesystem::path> &files) const noexcept { return launch(exec, files); }

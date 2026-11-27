@@ -1,4 +1,5 @@
 #include <CZ/XDG/XDGDesktopEntry.h>
+#include <CZ/XDG/XDGGPU.h>
 #include <CZ/XDG/XDGINI.h>
 #include <CZ/XDG/XDGKit.h>
 #include <CZ/XDG/XDGLog.h>
@@ -105,6 +106,8 @@ std::shared_ptr<XDGDesktopEntry> XDGDesktopEntry::Load(const fs::path &file) noe
     entry->dbusActivatable = Value(main->second, "DBusActivatable") == "true";
     entry->noDisplay = Value(main->second, "NoDisplay") == "true";
     entry->startupWMClass = Value(main->second, "StartupWMClass");
+    entry->prefersNonDefaultGPU = Value(main->second, "PrefersNonDefaultGPU") == "true" ||
+                                  Value(main->second, "X-KDE-RunOnDiscreteGpu") == "true";
     entry->mimeTypes = SplitList(Value(main->second, "MimeType"));
 
     for (const auto &id : SplitList(Value(main->second, "Actions")))
@@ -385,7 +388,7 @@ static bool TakesSingleFile(const std::string &exec) noexcept
     return false;
 }
 
-static bool Spawn(const XDGDesktopEntry &entry, const std::string &exec, const std::vector<fs::path> &files) noexcept;
+static bool Spawn(const XDGDesktopEntry &entry, const std::string &exec, const std::vector<fs::path> &files, const XDGGPU *gpu) noexcept;
 
 /* ------------------------------------- systemd scopes ------------------------------------- */
 
@@ -514,28 +517,45 @@ std::string XDGDesktopEntry::ScopeAppId(std::string_view unit) noexcept
     return UnitUnescape(unit);
 }
 
-bool XDGDesktopEntry::launch(const std::string &exec, const std::vector<fs::path> &files) const noexcept
+bool XDGDesktopEntry::launch(const std::string &exec, const std::vector<fs::path> &files, const XDGGPU *gpu) const noexcept
 {
+    // Not chosen: the one it asks for, if any (the default one needs nothing)
+    if (!gpu && prefersNonDefaultGPU)
+        gpu = XDGGPU::NonDefault();
+
     // One instance per file for apps that take a single one.
     if (files.size() > 1 && TakesSingleFile(exec))
     {
         bool ok { true };
 
         for (const auto &file : files)
-            ok = Spawn(*this, exec, { file }) && ok;
+            ok = Spawn(*this, exec, { file }, gpu) && ok;
 
         return ok;
     }
 
-    return Spawn(*this, exec, files);
+    return Spawn(*this, exec, files, gpu);
 }
 
-static bool Spawn(const XDGDesktopEntry &entry, const std::string &exec, const std::vector<fs::path> &files) noexcept
+static bool Spawn(const XDGDesktopEntry &entry, const std::string &exec, const std::vector<fs::path> &files, const XDGGPU *gpu) noexcept
 {
     auto args { ExecArgs(entry, exec, files) };
 
     if (args.empty())
         return false;
+
+    // On a graphics card: started through env(1) with what selects it (see XDGGPU). Inside its
+    // scope below, so the app's processes (not env's) are the unit's
+    if (gpu && !gpu->environment.empty())
+    {
+        std::vector<std::string> with { "env" };
+
+        for (const auto &[name, value] : gpu->environment)
+            with.emplace_back(name + "=" + value);
+
+        with.insert(with.end(), std::make_move_iterator(args.begin()), std::make_move_iterator(args.end()));
+        args = std::move(with);
+    }
 
     // In its own systemd scope (see SetScopeLauncher()): running as long as any of its processes is
     if (const std::string &launcher { XDGDesktopEntry::ScopeLauncher() }; !launcher.empty() && CanLaunchInScope())
@@ -550,7 +570,7 @@ static bool Spawn(const XDGDesktopEntry &entry, const std::string &exec, const s
         args = std::move(scoped);
     }
 
-    XDGLog(CZDebug, CZLN, "Launching {}: {}", entry.id, exec);
+    XDGLog(CZDebug, CZLN, "Launching {}{}: {}", entry.id, gpu ? " on " + gpu->name : std::string {}, exec);
 
     // Started from a background thread: never blocks the caller (e.g. a dock)
     return CZProcess::SpawnDetached(std::move(args));
