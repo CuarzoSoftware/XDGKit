@@ -8,7 +8,7 @@ XDGKit searches for themes in the standard directories defined by the XDG specif
 
 Icon themes are indexed lazily when an icon is first searched within them. This process can be slow depending on the number of subdirectories and icons in the theme.
 
-To improve performance, XDGKit uses cache files. To generate or update the cache, run the `xdgkit-icon-theme-indexer` utility, which scans available themes and stores their information in a compact, serialized format under `/var/cache/xdgkit/icon_themes`.
+To improve performance, XDGKit uses cache files. To generate or update the cache, run the `cz-xdgkit-icon-theme-indexer` utility (as root), which scans available themes and stores their information in a compact, serialized format under `/var/cache/xdgkit/icon_themes`.
 When XDGKkit searches for an icon within a theme for the first time, it first checks for an existing cache file. If no cache file is found, the application loads and indexes the information manually (slow). Using the cache also reduces RAM usage, as all the information is directly mapped from cached files rather than being stored in memory.
 
 ```cpp
