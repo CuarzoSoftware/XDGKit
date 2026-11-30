@@ -8,6 +8,7 @@
 #include <CZ/XDG/XDGIconDirectory.h>
 #include <fcntl.h>
 #include <sys/mman.h>
+#include <unistd.h>
 
 using namespace CZ;
 

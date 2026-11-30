@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <pwd.h>
+#include <unistd.h>
 
 /* THEME CACHE FORMAT (v2, see XDGIconTheme::CacheMagicV2)
 

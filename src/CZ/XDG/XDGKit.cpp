@@ -2,6 +2,7 @@
 #include <CZ/XDG/XDGLog.h>
 #include <cstring>
 #include <pwd.h>
+#include <unistd.h>
 
 using namespace CZ;
 
