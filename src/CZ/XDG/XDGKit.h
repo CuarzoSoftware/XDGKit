@@ -86,6 +86,16 @@ public:
     }
 
     /**
+     * @brief Cuarzo's own desktop entries: `$XDG_DATA_HOME/cuarzo/applications`
+     *        (`~/.local/share/cuarzo/applications` by default).
+     *
+     * Searched before every other applications folder (see desktopEntry()), so an entry there
+     * overrides the app's installed one in every Cuarzo app, and only in them. The dock keeps there
+     * the entries of the apps the user edited (and of pinned apps that had none). May not exist.
+     */
+    std::filesystem::path cuarzoApplicationsDir() const noexcept;
+
+    /**
      * @brief Retrieves valid absolute paths found in `XDG_DATA_DIRS`.
      */
     const std::vector<std::filesystem::path> &dataDirs() const noexcept
@@ -105,8 +115,12 @@ public:
      * @brief Finds the desktop entry (.desktop file) of an application.
      *
      * Looks for `<appId>.desktop` (and its lowercase variant, which covers most X11 WM_CLASS based
-     * ids) in `$XDG_DATA_HOME/applications` and every `$XDG_DATA_DIRS/applications`. Results,
-     * including misses, are cached.
+     * ids) in cuarzoApplicationsDir(), `$XDG_DATA_HOME/applications` and every
+     * `$XDG_DATA_DIRS/applications`, in that order. Results, including misses, are cached, but the
+     * entry in cuarzoApplicationsDir() is checked on every call (one stat): one created, edited or
+     * removed there (e.g. by the dock) is noticed right away by every app. The first file found
+     * wins, even if it isn't an application: a `Hidden=true` one (how the spec deletes an app)
+     * hides the app's entries in the folders after it.
      *
      * @return The entry, or nullptr if none was found.
      */
@@ -176,11 +190,13 @@ private:
     std::vector<std::filesystem::path> m_dataDirs;
     std::unordered_set<std::string> m_stringPool;
     std::unordered_map<std::string, std::shared_ptr<const XDGDesktopEntry>> m_desktopEntries;
+    int64_t cuarzoEntryStamp(const std::string &appId) const noexcept;
     XDGMimeDatabase m_mimeDatabase { *this };
     std::unordered_map<std::string, std::vector<std::shared_ptr<const XDGDesktopEntry>>> m_windowEntries; // desktopEntriesForWindow()
     std::vector<std::shared_ptr<const XDGDesktopEntry>> m_wmClassIndex; // Entries with a StartupWMClass
     std::chrono::steady_clock::time_point m_wmClassIndexTime;
     bool m_wmClassIndexed { false };
+    std::unordered_map<std::string, int64_t> m_cuarzoEntryStamps; // Of the cached ids (see desktopEntry()). Last: older binaries' inline accessors keep their offsets
 };
 
 #endif // XDGKIT_H

@@ -132,9 +132,40 @@ static std::string Lowercase(std::string str) noexcept
     return str;
 }
 
+fs::path XDGKit::cuarzoApplicationsDir() const noexcept
+{
+    if (const char *dataHome { getenv("XDG_DATA_HOME") }; dataHome && dataHome[0] == '/')
+        return fs::path(dataHome) / "cuarzo/applications";
+
+    return homeDir().empty() ? fs::path {} : homeDir() / ".local/share/cuarzo/applications";
+}
+
+// When the entry in cuarzoApplicationsDir() was modified (-1: there's none)
+int64_t XDGKit::cuarzoEntryStamp(const std::string &appId) const noexcept
+{
+    const fs::path dir { cuarzoApplicationsDir() };
+
+    if (dir.empty())
+        return -1;
+
+    for (const auto &candidate : { appId, Lowercase(appId) })
+    {
+        std::error_code ec;
+        const auto time { fs::last_write_time(dir / (candidate + ".desktop"), ec) };
+
+        if (!ec)
+            return int64_t(time.time_since_epoch().count());
+    }
+
+    return -1;
+}
+
 std::vector<fs::path> XDGKit::applicationDirs() const noexcept
 {
     std::vector<fs::path> dirs;
+
+    if (const fs::path cuarzo { cuarzoApplicationsDir() }; !cuarzo.empty())
+        dirs.emplace_back(cuarzo);
 
     if (const char *dataHome { getenv("XDG_DATA_HOME") }; dataHome && dataHome[0] == '/')
         dirs.emplace_back(fs::path(dataHome) / "applications");
@@ -152,13 +183,26 @@ std::shared_ptr<const XDGDesktopEntry> XDGKit::desktopEntry(const std::string &a
     if (appId.empty() || appId.find('/') != std::string::npos)
         return {};
 
-    if (auto it { m_desktopEntries.find(appId) }; it != m_desktopEntries.end())
-        return it->second;
+    const int64_t stamp { cuarzoEntryStamp(appId) };
 
+    if (auto it { m_desktopEntries.find(appId) }; it != m_desktopEntries.end())
+    {
+        if (m_cuarzoEntryStamps[appId] == stamp)
+            return it->second;
+
+        // Cuarzo's entry was created, edited or removed (see cuarzoApplicationsDir())
+        forgetDesktopEntry(appId);
+    }
+
+    m_cuarzoEntryStamps[appId] = stamp;
     const std::vector<fs::path> dirs { applicationDirs() };
     const std::string lower { Lowercase(appId) };
 
     std::shared_ptr<const XDGDesktopEntry> entry;
+
+    // The first file with the id wins, even if it isn't loaded: a Hidden one (the spec's way to
+    // delete an app, e.g. a user's copy masking the system's) hides the app, not the next one
+    bool found { false };
 
     for (const auto &dir : dirs)
     {
@@ -167,14 +211,15 @@ std::shared_ptr<const XDGDesktopEntry> XDGKit::desktopEntry(const std::string &a
             std::error_code ec;
             const fs::path file { dir / (candidate + ".desktop") };
 
-            if (fs::is_regular_file(file, ec))
-                entry = XDGDesktopEntry::Load(file);
+            if (!fs::is_regular_file(file, ec))
+                continue;
 
-            if (entry)
-                break;
+            entry = XDGDesktopEntry::Load(file);
+            found = true;
+            break;
         }
 
-        if (entry)
+        if (found)
             break;
     }
 
