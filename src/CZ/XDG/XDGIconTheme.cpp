@@ -398,9 +398,9 @@ void XDGIconTheme::loadCache() noexcept
             icon.first->second.m_extensions = u32;
         }
 
-        // A system cache never covers a user's dirs (older indexers stored them, possibly empty):
-        // they're scanned on first use instead, see below
-        if (!isUser && std::string_view(themeDir).starts_with("/home/"))
+        // A system cache only covers dirs in /usr (older indexers also stored users' dirs and
+        // flatpak exports, which go stale): the others are scanned on first use, see below
+        if (!isUser && !SystemCacheCovers(themeDir))
         {
             if (v2)
                 blocks.pop_back();

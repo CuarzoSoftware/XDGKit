@@ -175,10 +175,28 @@ void XDGIconThemeManager::sanitizeThemes() noexcept
 
 void XDGIconThemeManager::updateCacheSerial()
 {
-    try {
-        m_cacheSerial = std::filesystem::last_write_time("/var/cache/xdgkit/icon_themes");
-    } catch (...) {
+    // The cache, and the dirs it doesn't cover (e.g. a flatpak installed: its exports' hicolor dir
+    // changes, its icon-theme.cache is written again), which are scanned instead
+    std::error_code ec;
+    auto serial { std::filesystem::last_write_time("/var/cache/xdgkit/icon_themes", ec) };
+
+    if (ec)
+        serial = {};
+
+    for (const auto &searchDir : m_searchDirs)
+    {
+        if (XDGIconTheme::SystemCacheCovers(searchDir.native()))
+            continue;
+
+        if (const auto t { std::filesystem::last_write_time(searchDir, ec) }; !ec)
+            serial = std::max(serial, t);
+
+        for (const auto &themeDir : std::filesystem::directory_iterator(searchDir, ec))
+            if (const auto t { std::filesystem::last_write_time(themeDir.path(), ec) }; !ec)
+                serial = std::max(serial, t);
     }
+
+    m_cacheSerial = serial;
 }
 
 const XDGIcon *XDGIconThemeManager::findIconHelper(Search &search, std::shared_ptr<XDGIconTheme> theme) const noexcept
@@ -278,6 +296,13 @@ bool XDGIconThemeManager::reloadThemes(bool onlyIfCacheChanged) noexcept
 {
     if (onlyIfCacheChanged)
     {
+        // Checked at most once a second (icons are looked up often)
+        const auto now { std::chrono::steady_clock::now() };
+
+        if (now - m_lastSerialCheck < std::chrono::seconds(1))
+            return false;
+
+        m_lastSerialCheck = now;
         const auto currentCacheSerial { m_cacheSerial };
         updateCacheSerial();
 
@@ -286,8 +311,6 @@ bool XDGIconThemeManager::reloadThemes(bool onlyIfCacheChanged) noexcept
 
         XDGLog(CZDebug, CZLN, "The icons theme cache changed");
     }
-    else
-        updateCacheSerial();
 
     m_themes.clear();
     m_searchDirs.clear();
@@ -295,6 +318,7 @@ bool XDGIconThemeManager::reloadThemes(bool onlyIfCacheChanged) noexcept
 
     kit().rescanDataDirs();
     restoreDefaultSearchDirs();
+    updateCacheSerial();
     findThemes();
     XDGLog(CZInfo, CZLN, "Icon themes reloaded");
     return true;

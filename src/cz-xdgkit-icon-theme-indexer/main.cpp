@@ -137,12 +137,13 @@ static void saveCache(const std::string &username)
             // Serialized index.theme data
             file.write((const char*)theme.second->indexData().map(), u64);
 
-            // The system cache only covers system dirs: dirs in users' homes (e.g. hicolor in
-            // ~/.local/share/icons, found through the environment sudo keeps) are scanned by each
-            // app at runtime
+            // The system cache only covers dirs in /usr, which the packages' triggers index again
+            // when they change: the others (users' homes, found through the environment sudo
+            // keeps, flatpak and snap exports, which change without them) are scanned by each app
+            // at runtime (see XDGIconTheme::SystemCacheCovers())
             const auto included = [isSystem](const XDGIconDirectory &dir)
             {
-                return !isSystem || !dir.themeDir().starts_with("/home/");
+                return !isSystem || XDGIconTheme::SystemCacheCovers(dir.themeDir());
             };
 
             // Offsets tables and records of every dir, written after all the dir headers (so loading

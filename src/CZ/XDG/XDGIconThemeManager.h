@@ -3,6 +3,7 @@
 
 #include <CZ/XDG/XDGIconTheme.h>
 #include <CZ/XDG/XDGMap.h>
+#include <chrono>
 #include <unordered_set>
 #include <filesystem>
 #include <vector>
@@ -124,6 +125,7 @@ private:
     std::vector<std::filesystem::path> m_searchDirs;
     XDGMap<std::string, std::shared_ptr<XDGIconTheme>> m_themes;
     std::filesystem::file_time_type m_cacheSerial;
+    std::chrono::steady_clock::time_point m_lastSerialCheck {};
     XDGKit &m_kit;
 };
 

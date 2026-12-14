@@ -180,6 +180,16 @@ public:
     static constexpr std::string_view CacheMagicV2 { "\0XDGKIT2", 8 };
 
     /**
+     * @brief Whether the system cache covers icons in @p themeDir.
+     *
+     * Only dirs in /usr: package managers index them again when they change (see the indexer's
+     * packaging triggers). Others change without that (flatpak and snap exports, users' homes):
+     * apps scan them on first use, and reload them once they change (see
+     * XDGIconThemeManager::findIcon()).
+     */
+    static bool SystemCacheCovers(std::string_view themeDir) noexcept { return themeDir.starts_with("/usr/"); }
+
+    /**
      * @brief Suggests to the OS to evict the mapped cache file from memory.
      *
      * Use this function when the theme is not expected to be used in the near future,
