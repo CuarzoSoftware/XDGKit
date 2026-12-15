@@ -136,6 +136,9 @@ public:
      *    do: an app's own entry may say so even if another entry has that id).
      * 2. desktopEntry() of @p windowAppId.
      * 3. The entry whose StartupWMClass matches it ignoring case.
+     * 4. Guesses, last, for entries that don't say (like GNOME and KDE do), ignoring case: the last part of
+     *    the entry's id (io.jor.bugdom's windows may be "Bugdom") or its program's name (Exec, or
+     *    the --command of a Flatpak's `flatpak run`).
      *
      * The StartupWMClass of every entry is read once (and again on a miss, at most every 30 s, for
      * apps installed meanwhile). Results, including misses, are cached.
@@ -197,6 +200,7 @@ private:
     std::chrono::steady_clock::time_point m_wmClassIndexTime;
     bool m_wmClassIndexed { false };
     std::unordered_map<std::string, int64_t> m_cuarzoEntryStamps; // Of the cached ids (see desktopEntry()). Last: older binaries' inline accessors keep their offsets
+    std::vector<std::pair<std::string, std::shared_ptr<const XDGDesktopEntry>>> m_guessIndex; // Lowercased names windows may have (see desktopEntriesForWindow())
 };
 
 #endif // XDGKIT_H

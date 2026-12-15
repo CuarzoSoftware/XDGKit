@@ -470,10 +470,33 @@ void XDGMimeDatabase::loadApps() noexcept
                     append(m_removed[type], id);
     }
 
-    // Then what the installed apps declare (cached by update-desktop-database).
+    // Then what the installed apps declare: read from the entries themselves (like GIO does), the
+    // mimeinfo.cache of update-desktop-database may be stale or missing (e.g. after a plain
+    // `meson install` into /usr/local)
     std::vector<fs::path> appDirs { dataHome / "applications" };
     for (const auto &d : m_kit.dataDirs()) appDirs.emplace_back(d / "applications");
 
+    std::unordered_set<std::string> seenIds; // The first file with an id wins (even a Hidden one)
+
+    for (const auto &dir : appDirs)
+    {
+        std::error_code ec;
+
+        for (const auto &file : fs::directory_iterator(dir, ec))
+        {
+            if (file.path().extension() != ".desktop" || !seenIds.insert(file.path().filename().string()).second)
+                continue;
+
+            if (!file.is_regular_file(ec))
+                continue;
+
+            if (const auto entry { XDGDesktopEntry::Load(file.path()) })
+                for (const auto &type : entry->mimeTypes)
+                    append(m_associations[type], file.path().filename().string());
+        }
+    }
+
+    // And the caches (they also index the entries in subfolders, e.g. kde4/app.desktop is kde4-app.desktop)
     for (const auto &dir : appDirs)
     {
         std::error_code ec;

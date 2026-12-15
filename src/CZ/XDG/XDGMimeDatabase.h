@@ -16,8 +16,10 @@
  * isn't supported.
  *
  * Default applications follow the XDG MIME Applications spec: `mimeapps.list` files (defaults and
- * added/removed associations), then the `mimeinfo.cache` of each applications directory, then the
- * type's parents (e.g. text/x-csrc falls back to text/plain).
+ * added/removed associations, desktop specific ones like `cuarzo-mimeapps.list` first), then the
+ * types the installed desktop entries declare (`MimeType`, read from the entries themselves like
+ * GIO does, so a stale `mimeinfo.cache` doesn't hide new apps) and the `mimeinfo.cache` of each
+ * applications directory, then the type's parents (e.g. text/x-csrc falls back to text/plain).
  *
  * The databases are loaded on first use. Get it from XDGKit::mimeDatabase().
  */

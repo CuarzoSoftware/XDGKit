@@ -5,6 +5,7 @@
 #include <CZ/XDG/XDGLog.h>
 #include <CZ/Core/Utils/CZProcess.h>
 #include <algorithm>
+#include <sstream>
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
@@ -237,9 +238,72 @@ void XDGKit::forgetDesktopEntry(const std::string &appId) noexcept
     m_wmClassIndexed = false;
 }
 
+// Names an entry's windows may have when it doesn't say (StartupWMClass), lowercased: the last part
+// of its id ("io.jor.bugdom": "bugdom") and its program's name ("/usr/bin/foo %F": "foo", "flatpak
+// run --command=Bugdom io.jor.bugdom": "bugdom")
+static std::vector<std::string> WindowGuesses(const XDGDesktopEntry &entry) noexcept
+{
+    std::vector<std::string> guesses;
+    const auto add { [&guesses](std::string name){
+        name = Lowercase(name);
+
+        if (!name.empty() && std::find(guesses.begin(), guesses.end(), name) == guesses.end())
+            guesses.emplace_back(std::move(name));
+    } };
+
+    add(entry.id.substr(entry.id.find_last_of('.') == std::string::npos ? 0 : entry.id.find_last_of('.') + 1));
+
+    // Its program: the first word not setting a variable (e.g. "env FOO=1 foo"), without quotes
+    std::istringstream words { entry.exec };
+    std::string word, program;
+    bool flatpak { false };
+
+    while (words >> word)
+    {
+        if (!word.empty() && (word.front() == '"' || word.front() == '\''))
+            word = word.substr(1);
+
+        if (!word.empty() && (word.back() == '"' || word.back() == '\''))
+            word.pop_back();
+
+        if (flatpak)
+        {
+            if (word.starts_with("--command="))
+                program = word.substr(10);
+            continue;
+        }
+
+        if (!program.empty() || word.empty() || word.find('=') != std::string::npos)
+            continue;
+
+        const std::string base { fs::path(word).filename().string() };
+
+        if (base == "env")
+            continue;
+
+        if (base == "flatpak")
+        {
+            flatpak = true;
+            continue;
+        }
+
+        program = base;
+        break;
+    }
+
+    // Interpreters and launchers say nothing about the app
+    static const char *generic[] { "sh", "bash", "python", "python3", "java", "wine", "mono", "snap", "gtk-launch", "xdg-open" };
+
+    if (!program.empty() && std::none_of(std::begin(generic), std::end(generic), [&program](const char *g){ return program == g; }))
+        add(fs::path(program).filename().string());
+
+    return guesses;
+}
+
 void XDGKit::indexWMClasses() noexcept
 {
     m_wmClassIndex.clear();
+    m_guessIndex.clear();
     m_windowEntries.clear(); // Misses included: they may match now
     m_wmClassIndexed = true;
     m_wmClassIndexTime = std::chrono::steady_clock::now();
@@ -260,8 +324,16 @@ void XDGKit::indexWMClasses() noexcept
             if (!file.is_regular_file(ec))
                 continue;
 
-            if (auto entry { XDGDesktopEntry::Load(file.path()) }; entry && !entry->startupWMClass.empty())
+            auto entry { XDGDesktopEntry::Load(file.path()) };
+
+            if (!entry)
+                continue;
+
+            if (!entry->startupWMClass.empty())
                 m_wmClassIndex.emplace_back(entry);
+
+            for (auto &guess : WindowGuesses(*entry))
+                m_guessIndex.emplace_back(std::move(guess), entry);
         }
     }
 }
@@ -303,6 +375,13 @@ const std::vector<std::shared_ptr<const XDGDesktopEntry>> &XDGKit::desktopEntrie
 
         for (const auto &entry : m_wmClassIndex)
             if (Lowercase(entry->startupWMClass) == lower)
+                add(entry);
+
+        // 4. Guesses, for entries that don't say (see WindowGuesses()), the least likely: e.g. a
+        //    Flatpak's whose windows are named after its program, even if an entry made for them
+        //    claims them too (a dock may prefer the one pinned)
+        for (const auto &[guess, entry] : m_guessIndex)
+            if (guess == lower && entry->startupWMClass.empty() && !entry->noDisplay) // Not helpers (e.g. kitty-open)
                 add(entry);
 
         return entries;
