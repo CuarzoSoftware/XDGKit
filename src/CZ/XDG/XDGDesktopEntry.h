@@ -77,9 +77,13 @@ public:
      * @param gpu The graphics card it renders with (started with XDGGPU::environment). nullptr:
      *            the default one, or XDGGPU::NonDefault() if it asks for it (prefersNonDefaultGPU).
      *
+     * @param activationToken An xdg-activation token that lets it take the focus (the app may be
+     *            already running), passed in its environment (`XDG_ACTIVATION_TOKEN`). Empty: none.
+     *
      * @return true if (every) process was spawned.
      */
-    bool launch(const std::string &exec, const std::vector<std::filesystem::path> &files, const XDGGPU *gpu = nullptr) const noexcept;
+    bool launch(const std::string &exec, const std::vector<std::filesystem::path> &files, const XDGGPU *gpu = nullptr,
+                const std::string &activationToken = {}) const noexcept;
 
     /// Opens @p files with the application (its Exec key). See launch().
     bool open(const std::vector<std::filesystem::path> &files) const noexcept { return launch(exec, files); }

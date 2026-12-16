@@ -512,7 +512,7 @@ static bool TakesSingleFile(const std::string &exec) noexcept
     return false;
 }
 
-static bool Spawn(const XDGDesktopEntry &entry, const std::string &exec, const std::vector<fs::path> &files, const XDGGPU *gpu) noexcept;
+static bool Spawn(const XDGDesktopEntry &entry, const std::string &exec, const std::vector<fs::path> &files, const XDGGPU *gpu, const std::string &activationToken) noexcept;
 
 /* ------------------------------------- systemd scopes ------------------------------------- */
 
@@ -641,7 +641,7 @@ std::string XDGDesktopEntry::ScopeAppId(std::string_view unit) noexcept
     return UnitUnescape(unit);
 }
 
-bool XDGDesktopEntry::launch(const std::string &exec, const std::vector<fs::path> &files, const XDGGPU *gpu) const noexcept
+bool XDGDesktopEntry::launch(const std::string &exec, const std::vector<fs::path> &files, const XDGGPU *gpu, const std::string &activationToken) const noexcept
 {
     // Not chosen: the one it asks for, if any (the default one needs nothing)
     if (!gpu && prefersNonDefaultGPU)
@@ -653,15 +653,15 @@ bool XDGDesktopEntry::launch(const std::string &exec, const std::vector<fs::path
         bool ok { true };
 
         for (const auto &file : files)
-            ok = Spawn(*this, exec, { file }, gpu) && ok;
+            ok = Spawn(*this, exec, { file }, gpu, activationToken) && ok;
 
         return ok;
     }
 
-    return Spawn(*this, exec, files, gpu);
+    return Spawn(*this, exec, files, gpu, activationToken);
 }
 
-static bool Spawn(const XDGDesktopEntry &entry, const std::string &exec, const std::vector<fs::path> &files, const XDGGPU *gpu) noexcept
+static bool Spawn(const XDGDesktopEntry &entry, const std::string &exec, const std::vector<fs::path> &files, const XDGGPU *gpu, const std::string &activationToken) noexcept
 {
     auto args { ExecArgs(entry, exec, files) };
 
@@ -697,5 +697,10 @@ static bool Spawn(const XDGDesktopEntry &entry, const std::string &exec, const s
     XDGLog(CZDebug, CZLN, "Launching {}{}: {}", entry.id, gpu ? " on " + gpu->name : std::string {}, exec);
 
     // Started from a background thread: never blocks the caller (e.g. a dock)
-    return CZProcess::SpawnDetached(std::move(args));
+    std::vector<std::string> environment;
+
+    if (!activationToken.empty())
+        environment.emplace_back("XDG_ACTIVATION_TOKEN=" + activationToken);
+
+    return CZProcess::SpawnDetached(std::move(args), std::move(environment));
 }
