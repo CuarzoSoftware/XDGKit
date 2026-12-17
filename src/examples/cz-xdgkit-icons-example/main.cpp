@@ -1,6 +1,7 @@
 #include <CZ/XDG/XDGKit.h>
 #include <iostream>
 #include <fstream>
+#include <sstream>
 
 using namespace CZ;
 

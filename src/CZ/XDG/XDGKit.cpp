@@ -1,6 +1,7 @@
 #include <CZ/XDG/XDGKit.h>
 #include <CZ/XDG/XDGLog.h>
 #include <cstring>
+#include <sstream>
 #include <pwd.h>
 #include <unistd.h>
 

@@ -5,6 +5,7 @@
 #include <CZ/XDG/XDGMap.h>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 
 /**
  * @brief Group of icons with shared properties.

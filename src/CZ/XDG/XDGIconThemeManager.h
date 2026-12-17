@@ -4,6 +4,8 @@
 #include <CZ/XDG/XDGIconTheme.h>
 #include <CZ/XDG/XDGMap.h>
 #include <chrono>
+#include <limits>
+#include <memory>
 #include <unordered_set>
 #include <filesystem>
 #include <vector>

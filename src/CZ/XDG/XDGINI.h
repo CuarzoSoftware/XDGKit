@@ -3,7 +3,9 @@
 
 #include <CZ/XDG/XDG.h>
 #include <CZ/XDG/XDGMap.h>
+#include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <string>
 
 /**

@@ -2,6 +2,8 @@
 #include <CZ/XDG/XDGIconThemeManager.h>
 #include <CZ/XDG/XDGKit.h>
 #include <CZ/XDG/XDGUtils.h>
+#include <cmath>
+#include <limits>
 
 using namespace CZ;
 

@@ -2,6 +2,7 @@
 #define XDGICON_H
 
 #include <CZ/XDG/XDG.h>
+#include <cstdint>
 #include <filesystem>
 
 /**
