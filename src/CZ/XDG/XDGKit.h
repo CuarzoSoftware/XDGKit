@@ -171,6 +171,7 @@ private:
     friend class XDGIconThemeManager;
     friend class XDGIconTheme;
     friend class XDGIcon;
+    friend class XDGTerminal;
     std::string_view saveOrGetString(const std::string &string, bool *inserted = nullptr) noexcept
     {
         if (inserted)
