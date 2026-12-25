@@ -51,6 +51,10 @@ public:
     /// The default app for @p mimeType (or its parents). nullptr if none.
     std::shared_ptr<const XDGDesktopEntry> defaultApp(const std::string &mimeType) noexcept;
 
+    /// The app the user chose for @p mimeType itself (in their own mimeapps.list, not the system's
+    /// ones nor for its parents). nullptr if none.
+    std::shared_ptr<const XDGDesktopEntry> userDefaultApp(const std::string &mimeType) noexcept;
+
     /// Every app that can open @p mimeType (or its parents), the default first.
     std::vector<std::shared_ptr<const XDGDesktopEntry>> apps(const std::string &mimeType) noexcept;
 
@@ -88,6 +92,7 @@ private:
 
     // Desktop ids by type: defaults (mimeapps.list) and associations (added + mimeinfo.cache).
     std::unordered_map<std::string, std::vector<std::string>> m_defaults, m_associations, m_removed;
+    std::unordered_map<std::string, std::vector<std::string>> m_userDefaults; // See userDefaultApp()
 };
 
 #endif // XDGMIMEDATABASE_H

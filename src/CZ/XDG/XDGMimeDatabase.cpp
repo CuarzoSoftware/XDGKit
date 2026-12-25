@@ -66,6 +66,7 @@ void XDGMimeDatabase::reload() noexcept
     m_defaults.clear();
     m_associations.clear();
     m_removed.clear();
+    m_userDefaults.clear();
 }
 
 std::vector<fs::path> XDGMimeDatabase::mimeDirs() const noexcept
@@ -457,7 +458,12 @@ void XDGMimeDatabase::loadApps() noexcept
         if (auto group { ini->find("Default Applications") }; group != ini->end())
             for (const auto &[type, ids] : group->second)
                 for (const auto &id : Split(ids, ';'))
+                {
                     append(m_defaults[type], id);
+
+                    if (file.parent_path() == configHome)
+                        append(m_userDefaults[type], id);
+                }
 
         if (auto group { ini->find("Added Associations") }; group != ini->end())
             for (const auto &[type, ids] : group->second)
@@ -601,4 +607,16 @@ std::shared_ptr<const XDGDesktopEntry> XDGMimeDatabase::defaultApp(const std::st
 {
     auto list { apps(mimeType) };
     return list.empty() ? nullptr : list.front();
+}
+
+std::shared_ptr<const XDGDesktopEntry> XDGMimeDatabase::userDefaultApp(const std::string &mimeType) noexcept
+{
+    loadApps();
+
+    if (auto it { m_userDefaults.find(canonical(mimeType)) }; it != m_userDefaults.end())
+        for (const auto &id : it->second)
+            if (auto app { entry(id) })
+                return app;
+
+    return nullptr;
 }
