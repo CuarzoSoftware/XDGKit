@@ -14,6 +14,7 @@ namespace CZ
     class XDGMimeDatabase;
     class XDGTrash;
     class XDGTerminal;
+    class XDGBrowser;
     struct XDGGPU;
 };
 

@@ -402,11 +402,41 @@ std::string XDGMimeDatabase::description(const std::string &mimeType) noexcept
     return result;
 }
 
+// The user's mimeapps.list files, highest priority first (desktop specific ones before the generic one)
+std::vector<fs::path> XDGMimeDatabase::userLists() const noexcept
+{
+    const fs::path dir { EnvDir("XDG_CONFIG_HOME", m_kit.homeDir() / ".config") };
+    std::vector<fs::path> lists;
+
+    if (const char *env { getenv("XDG_CURRENT_DESKTOP") })
+        for (const auto &desktop : Split(env, ':'))
+            if (desktop.find('/') == std::string::npos)
+                lists.emplace_back(dir / (Lower(desktop) + "-mimeapps.list"));
+
+    lists.emplace_back(dir / "mimeapps.list");
+    return lists;
+}
+
 void XDGMimeDatabase::loadApps() noexcept
 {
-    if (m_appsLoaded)
+    // Another app may have changed the defaults
+    std::vector<fs::file_time_type> times;
+
+    for (const auto &list : userLists())
+    {
+        std::error_code ec;
+        const auto time { fs::last_write_time(list, ec) };
+        times.emplace_back(ec ? fs::file_time_type::min() : time);
+    }
+
+    if (m_appsLoaded && times == m_userListTimes)
         return;
 
+    m_defaults.clear();
+    m_associations.clear();
+    m_removed.clear();
+    m_userDefaults.clear();
+    m_userListTimes = std::move(times);
     m_appsLoaded = true;
 
     const fs::path home { m_kit.homeDir() };
@@ -619,4 +649,145 @@ std::shared_ptr<const XDGDesktopEntry> XDGMimeDatabase::userDefaultApp(const std
                 return app;
 
     return nullptr;
+}
+
+// Sets @p desktopId as the default of @p mimeTypes in the mimeapps.list file @p path, keeping the rest
+static bool WriteDefaults(fs::path path, const std::string &desktopId, const std::vector<std::string> &mimeTypes) noexcept
+{
+    std::error_code ec;
+
+    // A link (e.g. to a dotfiles folder) is kept: what it points to is written
+    if (const fs::path target { fs::canonical(path, ec) }; !ec)
+        path = target;
+
+    const auto trimmed = [](const std::string &s) {
+        const auto b { s.find_first_not_of(" \t\r") };
+        return b == std::string::npos ? std::string {} : s.substr(b, s.find_last_not_of(" \t\r") - b + 1);
+    };
+
+    const auto isOurs = [&mimeTypes](const std::string &type) {
+        return std::find(mimeTypes.begin(), mimeTypes.end(), type) != mimeTypes.end();
+    };
+
+    std::vector<std::string> lines, pending { mimeTypes };
+    std::string group;
+    size_t at { std::string::npos }; // After the last default
+
+    if (fs::exists(path, ec))
+    {
+        std::ifstream file { path };
+
+        // Never replaced by what couldn't be read
+        if (!file)
+            return false;
+
+        for (std::string line; std::getline(file, line);)
+        {
+            const std::string text { trimmed(line) };
+            const size_t equal { text.find('=') };
+
+            if (text.starts_with('[') && text.ends_with(']'))
+                group = trimmed(text.substr(1, text.size() - 2));
+            else if (equal != std::string::npos && text[0] != '#' && isOurs(trimmed(text.substr(0, equal))))
+            {
+                const std::string type { trimmed(text.substr(0, equal)) };
+
+                if (group == "Default Applications")
+                {
+                    // Only the first one counts
+                    if (std::erase(pending, type) == 0)
+                        continue;
+
+                    line = type + "=" + desktopId;
+                }
+                else if (group == "Removed Associations")
+                {
+                    std::string kept;
+
+                    for (const auto &id : Split(trimmed(text.substr(equal + 1)), ';'))
+                        if (id != desktopId)
+                            kept += id + ";";
+
+                    if (kept.empty())
+                        continue;
+
+                    line = type + "=" + kept;
+                }
+            }
+
+            lines.emplace_back(line);
+
+            if (group == "Default Applications" && !text.empty())
+                at = lines.size();
+        }
+
+        if (file.bad())
+            return false;
+    }
+
+    if (at == std::string::npos)
+    {
+        if (!lines.empty())
+            lines.emplace_back();
+
+        lines.emplace_back("[Default Applications]");
+        at = lines.size();
+    }
+
+    for (const auto &type : pending)
+        lines.insert(lines.begin() + std::ptrdiff_t(at++), type + "=" + desktopId);
+
+    // Written aside and renamed: nobody reads half of it
+    fs::create_directories(path.parent_path(), ec);
+    const fs::path tmp { fs::path(path).concat(".tmp") };
+    bool written;
+
+    {
+        std::ofstream file { tmp, std::ios::trunc };
+
+        for (const auto &line : lines)
+            file << line << "\n";
+
+        file.close();
+        written = !file.fail();
+    }
+
+    if (written)
+    {
+        fs::rename(tmp, path, ec);
+
+        if (!ec)
+            return true;
+    }
+
+    fs::remove(tmp, ec);
+    return false;
+}
+
+bool XDGMimeDatabase::setDefaultApp(const std::string &id, const std::vector<std::string> &mimeTypes) noexcept
+{
+    if (id.empty() || id.find_first_of("/;\n") != std::string::npos || (m_kit.homeDir().empty() && !getenv("XDG_CONFIG_HOME")))
+        return false;
+
+    std::vector<fs::path> files { userLists() };
+    const fs::path generic { files.back() };
+
+    std::erase_if(files, [&](const auto &file){
+        const auto ini { XDGINI::LoadFile(file) };
+        const auto group { ini->find("Default Applications") };
+        return file != generic && (group == ini->end() ||
+            std::none_of(mimeTypes.begin(), mimeTypes.end(), [&group](const auto &type){ return group->second.contains(type); }));
+    });
+
+    bool saved { true };
+
+    for (const auto &file : files)
+        if (!WriteDefaults(file, id + ".desktop", mimeTypes))
+        {
+            XDGLog(CZError, CZLN, "Can't save the default apps in {}", file.string());
+            saved = false;
+        }
+
+    reload();
+    return saved;
 }

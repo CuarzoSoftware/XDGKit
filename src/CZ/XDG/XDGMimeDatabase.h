@@ -21,7 +21,7 @@
  * GIO does, so a stale `mimeinfo.cache` doesn't hide new apps) and the `mimeinfo.cache` of each
  * applications directory, then the type's parents (e.g. text/x-csrc falls back to text/plain).
  *
- * The databases are loaded on first use. Get it from XDGKit::mimeDatabase().
+ * The databases are loaded on first use, and the apps again if the user's `mimeapps.list` changes. Get it from XDGKit::mimeDatabase().
  */
 class CZ::XDGMimeDatabase
 {
@@ -55,6 +55,16 @@ public:
     /// ones nor for its parents). nullptr if none.
     std::shared_ptr<const XDGDesktopEntry> userDefaultApp(const std::string &mimeType) noexcept;
 
+    /**
+     * @brief Makes the app with desktop file id @p id the user's default one for @p mimeTypes.
+     *
+     * Saved in their `mimeapps.list` (and in the ones specific to this desktop that already set any
+     * of them, which go first). The rest of the file is kept.
+     *
+     * @return false if it couldn't be saved.
+     */
+    bool setDefaultApp(const std::string &id, const std::vector<std::string> &mimeTypes) noexcept;
+
     /// Every app that can open @p mimeType (or its parents), the default first.
     std::vector<std::shared_ptr<const XDGDesktopEntry>> apps(const std::string &mimeType) noexcept;
 
@@ -77,6 +87,7 @@ private:
     void loadApps() noexcept;
     std::vector<std::string> associations(const std::string &mimeType, bool defaultsOnly) noexcept;
     std::vector<std::filesystem::path> mimeDirs() const noexcept;
+    std::vector<std::filesystem::path> userLists() const noexcept;
     std::shared_ptr<const XDGDesktopEntry> entry(const std::string &desktopId) noexcept;
 
     XDGKit &m_kit;
@@ -93,6 +104,7 @@ private:
     // Desktop ids by type: defaults (mimeapps.list) and associations (added + mimeinfo.cache).
     std::unordered_map<std::string, std::vector<std::string>> m_defaults, m_associations, m_removed;
     std::unordered_map<std::string, std::vector<std::string>> m_userDefaults; // See userDefaultApp()
+    std::vector<std::filesystem::file_time_type> m_userListTimes; // When they were loaded, see userLists()
 };
 
 #endif // XDGMIMEDATABASE_H
