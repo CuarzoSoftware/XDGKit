@@ -35,7 +35,9 @@ void XDGKit::rescanDataDirs() noexcept
     while (std::getline(stream, found, ':'))
     {
         const std::filesystem::path path { std::move(found) };
-        if (std::filesystem::is_directory(path) && path.is_absolute())
+        std::error_code ec; // Without it, one that can't be read throws
+
+        if (path.is_absolute() && std::filesystem::is_directory(path, ec))
             m_dataDirs.emplace_back(std::move(path));
         found.clear();
     }

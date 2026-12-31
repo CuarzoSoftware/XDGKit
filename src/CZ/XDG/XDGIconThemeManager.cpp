@@ -12,26 +12,27 @@ void XDGIconThemeManager::restoreDefaultSearchDirs() noexcept
     m_searchDirs = std::vector<std::filesystem::path>();
     m_searchDirs.reserve(32);
     std::filesystem::path path = m_kit.homeDir() / ".icons";
+    std::error_code ec; // Without it, a home that can't be read throws
 
-    if (std::filesystem::is_directory(path))
+    if (std::filesystem::is_directory(path, ec))
         m_searchDirs.emplace_back(std::move(path));
 
     path = m_kit.homeDir() / ".local/share/icons";
 
-    if (std::filesystem::is_directory(path))
+    if (std::filesystem::is_directory(path, ec))
         m_searchDirs.emplace_back(std::move(path));
 
     for (auto &dataDir : m_kit.dataDirs())
     {
         path = dataDir / "icons";
 
-        if (std::filesystem::is_directory(path))
+        if (std::filesystem::is_directory(path, ec))
             m_searchDirs.emplace_back(std::move(path));
     }
 
     path = " /usr/share/pixmaps";
 
-    if (std::filesystem::is_directory(path))
+    if (std::filesystem::is_directory(path, ec))
         m_searchDirs.emplace_back(std::move(path));
 }
 
@@ -44,12 +45,14 @@ void XDGIconThemeManager::findThemes() noexcept
         // Create themes with only name, dirs (all dirs where the theme is found) and index.theme (the first found)
         for (auto &searchDir : searchDirs())
         {
-            if (!std::filesystem::is_directory(searchDir))
+            std::error_code ec; // One that can't be read is skipped, not all of them
+
+            if (!std::filesystem::is_directory(searchDir, ec))
                 continue;
 
-            for (const auto &themeDir : std::filesystem::directory_iterator(searchDir))
+            for (const auto &themeDir : std::filesystem::directory_iterator(searchDir, ec))
             {
-                if (!themeDir.is_directory())
+                if (!themeDir.is_directory(ec))
                     continue;
 
                 auto foundTheme = m_themes.find(themeDir.path().filename());
@@ -63,7 +66,7 @@ void XDGIconThemeManager::findThemes() noexcept
 
                     std::filesystem::path indexPath { themeDir.path() / "index.theme" };
 
-                    if (std::filesystem::exists(indexPath) && std::filesystem::is_regular_file(indexPath))
+                    if (std::filesystem::is_regular_file(indexPath, ec))
                         it->second->m_indexFilePath = indexPath;
                 }
                 else
@@ -74,7 +77,7 @@ void XDGIconThemeManager::findThemes() noexcept
                     {
                         std::filesystem::path indexPath { themeDir.path() / "index.theme" };
 
-                        if (std::filesystem::exists(indexPath) && std::filesystem::is_regular_file(indexPath))
+                        if (std::filesystem::is_regular_file(indexPath, ec))
                             foundTheme->second->m_indexFilePath = indexPath;
                     }
                 }

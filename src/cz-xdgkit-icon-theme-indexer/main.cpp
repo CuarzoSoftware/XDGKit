@@ -73,9 +73,11 @@ static void saveCache(const std::string &username)
         std::cout << "Generating cache for user " << username << ":\n";
         currentCacheDir = usersCacheDir / username;
 
-        if (!std::filesystem::create_directories(currentCacheDir))
+        std::error_code error;
+
+        if (!std::filesystem::create_directories(currentCacheDir, error))
         {
-            std::cerr << "Error: Failed to create cache dir: " << currentCacheDir << std::endl;
+            std::cerr << "Error: Failed to create cache dir: " << currentCacheDir << ": " << error.message() << std::endl;
             return;
         }
 
@@ -271,35 +273,39 @@ int main(int argc, char* argv[])
         return EXIT_FAILURE;
     }
 
-    if (std::filesystem::is_directory(cacheDir))
+    std::error_code error; // Without it, they throw
+
+    if (std::filesystem::is_directory(cacheDir, error))
     {
-        if (!std::filesystem::remove_all(cacheDir))
+        std::filesystem::remove_all(cacheDir, error);
+
+        if (error)
         {
-            std::cerr << "Error: Failed to clear cache dir: " << cacheDir << std::endl;
+            std::cerr << "Error: Failed to clear cache dir: " << cacheDir << ": " << error.message() << std::endl;
             return EXIT_FAILURE;
         }
     }
 
-    if (!std::filesystem::create_directories(cacheDir))
+    if (!std::filesystem::create_directories(cacheDir, error))
     {
-        std::cerr << "Error: Failed to create cache dir: " << cacheDir << std::endl;
+        std::cerr << "Error: Failed to create cache dir: " << cacheDir << ": " << error.message() << std::endl;
         return EXIT_FAILURE;
     }
 
-    if (!std::filesystem::create_directories(systemCacheDir))
+    if (!std::filesystem::create_directories(systemCacheDir, error))
     {
-        std::cerr << "Error: Failed to create cache dir: " << systemCacheDir << std::endl;
+        std::cerr << "Error: Failed to create cache dir: " << systemCacheDir << ": " << error.message() << std::endl;
         return EXIT_FAILURE;
     }
 
-    if (!std::filesystem::create_directories(usersCacheDir))
+    if (!std::filesystem::create_directories(usersCacheDir, error))
     {
-        std::cerr << "Error: Failed to create cache dir: " << usersCacheDir << std::endl;
+        std::cerr << "Error: Failed to create cache dir: " << usersCacheDir << ": " << error.message() << std::endl;
         return EXIT_FAILURE;
     }
 
-    for (const auto &entry : std::filesystem::directory_iterator("/home"))
-        if (entry.is_directory())
+    for (const auto &entry : std::filesystem::directory_iterator("/home", error))
+        if (entry.is_directory(error))
             saveCache(entry.path().filename());
 
     saveCache(""); // System
