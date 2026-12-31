@@ -3,12 +3,13 @@
 #include <CZ/XDG/XDGINI.h>
 #include <CZ/XDG/XDGKit.h>
 #include <CZ/XDG/XDGLog.h>
+#include <CZ/Core/Utils/CZFileUtils.h>
+#include <CZ/Core/Utils/CZProcess.h>
+#include <CZ/Core/Utils/CZStringUtils.h>
 #include <algorithm>
-#include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
-#include <sstream>
 #include <unordered_set>
 #include <unistd.h>
 
@@ -17,29 +18,10 @@ namespace fs = std::filesystem;
 
 static constexpr const char *ListName { "xdg-terminals.list" };
 
-static std::string Lower(std::string s) noexcept
-{
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c){ return std::tolower(c); });
-    return s;
-}
-
-static std::string Trim(const std::string &s) noexcept
-{
-    const auto b { s.find_first_not_of(" \t\r\n") };
-    return b == std::string::npos ? std::string {} : s.substr(b, s.find_last_not_of(" \t\r\n") - b + 1);
-}
-
 static std::vector<std::string> SplitEnv(const char *var, const char *fallback) noexcept
 {
     const char *env { getenv(var) };
-    std::istringstream stream { env && env[0] ? env : fallback };
-    std::vector<std::string> out;
-
-    for (std::string item; std::getline(stream, item, ':');)
-        if (!item.empty())
-            out.emplace_back(item);
-
-    return out;
+    return CZStringUtils::Split(env && env[0] ? env : fallback, ':', true);
 }
 
 static fs::path ConfigHome(const XDGKit &kit) noexcept
@@ -57,7 +39,7 @@ static std::vector<std::string> ListNames() noexcept
 
     for (const auto &desktop : SplitEnv("XDG_CURRENT_DESKTOP", ""))
         if (desktop.find('/') == std::string::npos)
-            names.emplace_back(Lower(desktop) + "-" + ListName);
+            names.emplace_back(CZStringUtils::Lower(desktop) + "-" + ListName);
 
     names.emplace_back(ListName);
     return names;
@@ -67,8 +49,8 @@ static std::vector<std::string> ListNames() noexcept
 // after a colon). Empty: a comment, a directive or an excluded one.
 static std::string LineId(const std::string &text) noexcept
 {
-    std::string line { Trim(text) };
-    line = Trim(line.substr(0, line.find('#')));
+    std::string line { CZStringUtils::Trim(text) };
+    line = CZStringUtils::Trim(line.substr(0, line.find('#')));
 
     if (line.empty() || line[0] == '/' || line[0] == '-')
         return {};
@@ -78,22 +60,6 @@ static std::string LineId(const std::string &text) noexcept
 
     line = line.substr(0, line.find(':'));
     return line.ends_with(".desktop") ? line.substr(0, line.size() - 8) : std::string {};
-}
-
-// The Desktop Entry spec's TryExec: whether the program is there
-static bool InPath(const std::string &program) noexcept
-{
-    if (program.empty())
-        return true;
-
-    if (program[0] == '/')
-        return access(program.c_str(), X_OK) == 0;
-
-    for (const auto &dir : SplitEnv("PATH", "/usr/local/bin:/usr/bin:/bin"))
-        if (access((dir + "/" + program).c_str(), X_OK) == 0)
-            return true;
-
-    return false;
 }
 
 std::vector<std::shared_ptr<const XDGDesktopEntry>> XDGTerminal::List(XDGKit &kit) noexcept
@@ -123,7 +89,7 @@ std::vector<std::shared_ptr<const XDGDesktopEntry>> XDGTerminal::List(XDGKit &ki
                 return v != main->second.end() ? v->second : std::string {};
             };
 
-            if ((";" + value("Categories") + ";").find(";TerminalEmulator;") == std::string::npos || !InPath(value("TryExec")))
+            if ((";" + value("Categories") + ";").find(";TerminalEmulator;") == std::string::npos || (!value("TryExec").empty() && CZProcess::Find(value("TryExec")).empty()))
                 continue;
 
             const auto entry { XDGDesktopEntry::Load(file) };
@@ -135,7 +101,7 @@ std::vector<std::shared_ptr<const XDGDesktopEntry>> XDGTerminal::List(XDGKit &ki
     }
 
     std::sort(terminals.begin(), terminals.end(), [](const auto &a, const auto &b){
-        const std::string nameA { Lower(a->name) }, nameB { Lower(b->name) };
+        const std::string nameA { CZStringUtils::Lower(a->name) }, nameB { CZStringUtils::Lower(b->name) };
         return nameA != nameB ? nameA < nameB : a->id < b->id;
     });
 
@@ -231,31 +197,15 @@ bool XDGTerminal::SetDefault(XDGKit &kit, const std::string &id) noexcept
 
     lines.insert(at == std::string::npos ? lines.end() : lines.begin() + std::ptrdiff_t(at), id + ".desktop");
 
-    // Written aside and renamed: nobody reads half of it
-    fs::create_directories(path.parent_path(), ec);
-    const fs::path tmp { fs::path(path).concat(".tmp") };
-    bool written;
+    std::string text, error;
 
-    {
-        std::ofstream file { tmp, std::ios::trunc };
+    for (const auto &line : lines)
+        text += line + "\n";
 
-        for (const auto &line : lines)
-            file << line << "\n";
+    if (CZFileUtils::Write(path, text, {}, &error))
+        return true;
 
-        file.close();
-        written = !file.fail();
-    }
-
-    if (written)
-    {
-        fs::rename(tmp, path, ec);
-
-        if (!ec)
-            return true;
-    }
-
-    XDGLog(CZError, CZLN, "Can't save the default terminal in {}", path.string());
-    fs::remove(tmp, ec);
+    XDGLog(CZError, CZLN, "Can't save the default terminal in {}: {}", path.string(), error);
     return false;
 }
 

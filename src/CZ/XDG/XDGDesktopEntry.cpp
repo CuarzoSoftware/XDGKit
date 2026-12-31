@@ -4,6 +4,7 @@
 #include <CZ/XDG/XDGKit.h>
 #include <CZ/XDG/XDGLog.h>
 #include <CZ/Core/Utils/CZProcess.h>
+#include <CZ/Core/Utils/CZStringUtils.h>
 #include <algorithm>
 #include <sstream>
 #include <cctype>
@@ -12,8 +13,6 @@
 #include <random>
 #include <sys/stat.h>
 #include <sys/syscall.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
 using namespace CZ;
 namespace fs = std::filesystem;
@@ -127,12 +126,6 @@ std::shared_ptr<XDGDesktopEntry> XDGDesktopEntry::Load(const fs::path &file) noe
     return entry;
 }
 
-static std::string Lowercase(std::string str) noexcept
-{
-    std::transform(str.begin(), str.end(), str.begin(), [](unsigned char c){ return std::tolower(c); });
-    return str;
-}
-
 fs::path XDGKit::cuarzoApplicationsDir() const noexcept
 {
     if (const char *dataHome { getenv("XDG_DATA_HOME") }; dataHome && dataHome[0] == '/')
@@ -149,7 +142,7 @@ int64_t XDGKit::cuarzoEntryStamp(const std::string &appId) const noexcept
     if (dir.empty())
         return -1;
 
-    for (const auto &candidate : { appId, Lowercase(appId) })
+    for (const auto &candidate : { appId, CZStringUtils::Lower(appId) })
     {
         std::error_code ec;
         const auto time { fs::last_write_time(dir / (candidate + ".desktop"), ec) };
@@ -197,7 +190,7 @@ std::shared_ptr<const XDGDesktopEntry> XDGKit::desktopEntry(const std::string &a
 
     m_cuarzoEntryStamps[appId] = stamp;
     const std::vector<fs::path> dirs { applicationDirs() };
-    const std::string lower { Lowercase(appId) };
+    const std::string lower { CZStringUtils::Lower(appId) };
 
     std::shared_ptr<const XDGDesktopEntry> entry;
 
@@ -245,7 +238,7 @@ static std::vector<std::string> WindowGuesses(const XDGDesktopEntry &entry) noex
 {
     std::vector<std::string> guesses;
     const auto add { [&guesses](std::string name){
-        name = Lowercase(name);
+        name = CZStringUtils::Lower(name);
 
         if (!name.empty() && std::find(guesses.begin(), guesses.end(), name) == guesses.end())
             guesses.emplace_back(std::move(name));
@@ -371,10 +364,10 @@ const std::vector<std::shared_ptr<const XDGDesktopEntry>> &XDGKit::desktopEntrie
         add(desktopEntry(windowAppId));
 
         // 3. Declaring it with another case (X11 WM classes are usually capitalized)
-        const std::string lower { Lowercase(windowAppId) };
+        const std::string lower { CZStringUtils::Lower(windowAppId) };
 
         for (const auto &entry : m_wmClassIndex)
-            if (Lowercase(entry->startupWMClass) == lower)
+            if (CZStringUtils::Lower(entry->startupWMClass) == lower)
                 add(entry);
 
         // 4. Guesses, for entries that don't say (see WindowGuesses()), the least likely: e.g. a
@@ -541,24 +534,7 @@ static bool CanLaunchInScope() noexcept
     if (!runtime || runtime[0] != '/' || stat((std::string(runtime) + "/systemd/private").c_str(), &st) != 0)
         return false;
 
-    const char *path { getenv("PATH") };
-    std::string_view dirs { path && path[0] ? path : "/usr/local/bin:/usr/bin:/bin" };
-
-    while (!dirs.empty())
-    {
-        const size_t colon { dirs.find(':') };
-        const std::string_view dir { dirs.substr(0, colon) };
-
-        if (!dir.empty() && access((std::string(dir) + "/systemd-run").c_str(), X_OK) == 0)
-            return true;
-
-        if (colon == std::string_view::npos)
-            break;
-
-        dirs.remove_prefix(colon + 1);
-    }
-
-    return false;
+    return !CZProcess::Find("systemd-run").empty();
 }
 
 // A component of a unit name: anything but [A-Za-z0-9:_.] as \xNN (dashes separate the components)

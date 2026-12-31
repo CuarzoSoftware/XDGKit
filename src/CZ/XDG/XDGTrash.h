@@ -31,9 +31,6 @@ public:
     /// Whether the home trash has no files.
     static bool IsEmpty() noexcept;
 
-    /// Local paths in a `text/uri-list` (file:// URIs, percent-decoded). Other schemes are skipped.
-    static std::vector<std::filesystem::path> ParseUriList(const std::string &uriList) noexcept;
-
     /// Percent-encodes a path (for .trashinfo files and file:// URIs).
     static std::string EncodePath(const std::string &path) noexcept;
 };

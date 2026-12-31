@@ -13,6 +13,8 @@ namespace CZ
     class XDGDesktopEntry;
     class XDGMimeDatabase;
     class XDGTrash;
+    class XDGUri;
+    class XDGUserDirs;
     class XDGTerminal;
     class XDGBrowser;
     struct XDGGPU;

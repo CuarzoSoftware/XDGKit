@@ -78,3 +78,7 @@ endif
 if get_option('build_icon_theme_indexer')
     subdir('src/cz-xdgkit-icon-theme-indexer')
 endif
+
+# -------------- TESTS --------------
+
+test('uri', executable('cz-xdgkit-uri-tests', 'tests/uri-tests.cpp', dependencies : [cz_xdgkit_dep], install : false))

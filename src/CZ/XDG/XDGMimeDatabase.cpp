@@ -3,8 +3,9 @@
 #include <CZ/XDG/XDGKit.h>
 #include <CZ/XDG/XDGINI.h>
 #include <CZ/XDG/XDGLog.h>
+#include <CZ/Core/Utils/CZFileUtils.h>
+#include <CZ/Core/Utils/CZStringUtils.h>
 #include <algorithm>
-#include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <fnmatch.h>
@@ -15,34 +16,6 @@
 
 using namespace CZ;
 namespace fs = std::filesystem;
-
-static std::string Lower(std::string s) noexcept
-{
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c){ return std::tolower(c); });
-    return s;
-}
-
-static std::vector<std::string> Split(const std::string &s, char sep) noexcept
-{
-    std::vector<std::string> out;
-    std::string cur;
-
-    for (const char c : s)
-    {
-        if (c == sep)
-        {
-            if (!cur.empty()) out.emplace_back(std::move(cur));
-            cur.clear();
-        }
-        else
-            cur += c;
-    }
-
-    if (!cur.empty())
-        out.emplace_back(std::move(cur));
-
-    return out;
-}
 
 static fs::path EnvDir(const char *var, const fs::path &fallback) noexcept
 {
@@ -136,7 +109,7 @@ void XDGMimeDatabase::loadMime() noexcept
                 continue;
             }
 
-            glob.pattern = Lower(glob.pattern);
+            glob.pattern = CZStringUtils::Lower(glob.pattern);
             auto &map { literal ? m_literals : m_extensions };
             const std::string key { literal ? glob.pattern : glob.pattern.substr(1) };
 
@@ -174,7 +147,7 @@ std::string XDGMimeDatabase::typeForName(const std::string &name) noexcept
 {
     loadMime();
 
-    const std::string lower { Lower(name) };
+    const std::string lower { CZStringUtils::Lower(name) };
     const Glob *best { nullptr };
 
     const auto consider = [&best](const Glob &glob) {
@@ -409,9 +382,9 @@ std::vector<fs::path> XDGMimeDatabase::userLists() const noexcept
     std::vector<fs::path> lists;
 
     if (const char *env { getenv("XDG_CURRENT_DESKTOP") })
-        for (const auto &desktop : Split(env, ':'))
+        for (const auto &desktop : CZStringUtils::Split(env, ':', true))
             if (desktop.find('/') == std::string::npos)
-                lists.emplace_back(dir / (Lower(desktop) + "-mimeapps.list"));
+                lists.emplace_back(dir / (CZStringUtils::Lower(desktop) + "-mimeapps.list"));
 
     lists.emplace_back(dir / "mimeapps.list");
     return lists;
@@ -446,14 +419,14 @@ void XDGMimeDatabase::loadApps() noexcept
     std::vector<fs::path> configDirs;
     {
         const char *env { getenv("XDG_CONFIG_DIRS") };
-        for (const auto &d : Split(env && env[0] ? env : "/etc/xdg", ':'))
+        for (const auto &d : CZStringUtils::Split(env && env[0] ? env : "/etc/xdg", ':', true))
             configDirs.emplace_back(d);
     }
 
     std::vector<std::string> desktops;
     if (const char *env { getenv("XDG_CURRENT_DESKTOP") })
-        for (const auto &d : Split(env, ':'))
-            desktops.emplace_back(Lower(d));
+        for (const auto &d : CZStringUtils::Split(env, ':', true))
+            desktops.emplace_back(CZStringUtils::Lower(d));
 
     // mimeapps.list files, highest priority first (desktop specific ones before the generic one).
     std::vector<fs::path> lists;
@@ -487,7 +460,7 @@ void XDGMimeDatabase::loadApps() noexcept
 
         if (auto group { ini->find("Default Applications") }; group != ini->end())
             for (const auto &[type, ids] : group->second)
-                for (const auto &id : Split(ids, ';'))
+                for (const auto &id : CZStringUtils::Split(ids, ';', true))
                 {
                     append(m_defaults[type], id);
 
@@ -497,12 +470,12 @@ void XDGMimeDatabase::loadApps() noexcept
 
         if (auto group { ini->find("Added Associations") }; group != ini->end())
             for (const auto &[type, ids] : group->second)
-                for (const auto &id : Split(ids, ';'))
+                for (const auto &id : CZStringUtils::Split(ids, ';', true))
                     append(m_associations[type], id);
 
         if (auto group { ini->find("Removed Associations") }; group != ini->end())
             for (const auto &[type, ids] : group->second)
-                for (const auto &id : Split(ids, ';'))
+                for (const auto &id : CZStringUtils::Split(ids, ';', true))
                     append(m_removed[type], id);
     }
 
@@ -548,7 +521,7 @@ void XDGMimeDatabase::loadApps() noexcept
 
         if (auto group { ini->find("MIME Cache") }; group != ini->end())
             for (const auto &[type, ids] : group->second)
-                for (const auto &id : Split(ids, ';'))
+                for (const auto &id : CZStringUtils::Split(ids, ';', true))
                     append(m_associations[type], id);
     }
 }
@@ -704,7 +677,7 @@ static bool WriteDefaults(fs::path path, const std::string &desktopId, const std
                 {
                     std::string kept;
 
-                    for (const auto &id : Split(trimmed(text.substr(equal + 1)), ';'))
+                    for (const auto &id : CZStringUtils::Split(trimmed(text.substr(equal + 1)), ';', true))
                         if (id != desktopId)
                             kept += id + ";";
 
@@ -737,31 +710,12 @@ static bool WriteDefaults(fs::path path, const std::string &desktopId, const std
     for (const auto &type : pending)
         lines.insert(lines.begin() + std::ptrdiff_t(at++), type + "=" + desktopId);
 
-    // Written aside and renamed: nobody reads half of it
-    fs::create_directories(path.parent_path(), ec);
-    const fs::path tmp { fs::path(path).concat(".tmp") };
-    bool written;
+    std::string text;
 
-    {
-        std::ofstream file { tmp, std::ios::trunc };
+    for (const auto &line : lines)
+        text += line + "\n";
 
-        for (const auto &line : lines)
-            file << line << "\n";
-
-        file.close();
-        written = !file.fail();
-    }
-
-    if (written)
-    {
-        fs::rename(tmp, path, ec);
-
-        if (!ec)
-            return true;
-    }
-
-    fs::remove(tmp, ec);
-    return false;
+    return CZFileUtils::Write(path, text);
 }
 
 bool XDGMimeDatabase::setDefaultApp(const std::string &id, const std::vector<std::string> &mimeTypes) noexcept

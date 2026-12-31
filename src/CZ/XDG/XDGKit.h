@@ -96,6 +96,14 @@ public:
     std::filesystem::path cuarzoApplicationsDir() const noexcept;
 
     /**
+     * @brief The folders desktop entries are looked for in, by priority: cuarzoApplicationsDir(),
+     *        `$XDG_DATA_HOME/applications` and every `$XDG_DATA_DIRS/applications`.
+     *
+     * The first entry with an id wins, even if it's a Hidden one. Some may not exist.
+     */
+    std::vector<std::filesystem::path> applicationDirs() const noexcept;
+
+    /**
      * @brief Retrieves valid absolute paths found in `XDG_DATA_DIRS`.
      */
     const std::vector<std::filesystem::path> &dataDirs() const noexcept
@@ -185,7 +193,6 @@ private:
     }
     void initHomeDir() noexcept;
     void rescanDataDirs() noexcept;
-    std::vector<std::filesystem::path> applicationDirs() const noexcept;
     void indexWMClasses() noexcept;
     Options m_options;
     XDGIconThemeManager m_iconThemeManager;

@@ -2,20 +2,14 @@
 #include <CZ/XDG/XDGDesktopEntry.h>
 #include <CZ/XDG/XDGKit.h>
 #include <CZ/XDG/XDGMimeDatabase.h>
+#include <CZ/Core/Utils/CZStringUtils.h>
 #include <algorithm>
-#include <cctype>
 
 using namespace CZ;
 
 static constexpr const char *Http { "x-scheme-handler/http" };
 static constexpr const char *Https { "x-scheme-handler/https" };
 static constexpr const char *Html { "text/html" };
-
-static std::string Lower(std::string s) noexcept
-{
-    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c){ return std::tolower(c); });
-    return s;
-}
 
 std::vector<std::shared_ptr<const XDGDesktopEntry>> XDGBrowser::List(XDGKit &kit) noexcept
 {
@@ -27,7 +21,7 @@ std::vector<std::shared_ptr<const XDGDesktopEntry>> XDGBrowser::List(XDGKit &kit
     });
 
     std::sort(browsers.begin(), browsers.end(), [](const auto &a, const auto &b){
-        const std::string nameA { Lower(a->name) }, nameB { Lower(b->name) };
+        const std::string nameA { CZStringUtils::Lower(a->name) }, nameB { CZStringUtils::Lower(b->name) };
         return nameA != nameB ? nameA < nameB : a->id < b->id;
     });
 

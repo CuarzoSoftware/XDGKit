@@ -1,12 +1,11 @@
 #include <CZ/XDG/XDGTrash.h>
-#include <cctype>
+#include <CZ/XDG/XDGUri.h>
+#include <CZ/Core/Utils/CZPaths.h>
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <fcntl.h>
-#include <pwd.h>
-#include <sstream>
 #include <unistd.h>
 #include <sys/stat.h>
 
@@ -15,36 +14,13 @@ namespace fs = std::filesystem;
 
 fs::path XDGTrash::HomeDir() noexcept
 {
-    if (const char *env { getenv("XDG_DATA_HOME") }; env && env[0] == '/')
-        return fs::path(env) / "Trash";
-
-    if (const char *home { getenv("HOME") }; home && home[0] == '/')
-        return fs::path(home) / ".local/share/Trash";
-
-    if (const passwd *pw { getpwuid(getuid()) }; pw && pw->pw_dir)
-        return fs::path(pw->pw_dir) / ".local/share/Trash";
-
-    return {};
+    const fs::path data { CZPaths::Data() };
+    return data.empty() ? data : data / "Trash";
 }
 
 std::string XDGTrash::EncodePath(const std::string &path) noexcept
 {
-    static constexpr char hex[] { "0123456789ABCDEF" };
-    std::string out;
-
-    for (const unsigned char c : path)
-    {
-        if (std::isalnum(c) || std::strchr("/-._~", c))
-            out += char(c);
-        else
-        {
-            out += '%';
-            out += hex[c >> 4];
-            out += hex[c & 0xF];
-        }
-    }
-
-    return out;
+    return XDGUri::FromPath(path).substr(strlen("file://"));
 }
 
 XDGTrash::Result XDGTrash::MoveToTrash(const fs::path &path, std::string *error) noexcept
@@ -134,43 +110,4 @@ bool XDGTrash::IsEmpty() noexcept
     std::error_code ec;
     fs::directory_iterator it { HomeDir() / "files", ec };
     return ec || it == fs::directory_iterator();
-}
-
-std::vector<fs::path> XDGTrash::ParseUriList(const std::string &uriList) noexcept
-{
-    std::vector<fs::path> paths;
-    std::istringstream lines { uriList };
-    std::string line;
-
-    while (std::getline(lines, line))
-    {
-        while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
-            line.pop_back();
-
-        if (line.empty() || line.front() == '#' || !line.starts_with("file://"))
-            continue;
-
-        // file://host/path → /path
-        const auto slash { line.find('/', 7) };
-
-        if (slash == std::string::npos)
-            continue;
-
-        std::string decoded;
-
-        for (size_t i = slash; i < line.size(); i++)
-        {
-            if (line[i] == '%' && i + 2 < line.size() && std::isxdigit((unsigned char)line[i + 1]) && std::isxdigit((unsigned char)line[i + 2]))
-            {
-                decoded += char(std::strtol(line.substr(i + 1, 2).c_str(), nullptr, 16));
-                i += 2;
-            }
-            else
-                decoded += line[i];
-        }
-
-        paths.emplace_back(decoded);
-    }
-
-    return paths;
 }
